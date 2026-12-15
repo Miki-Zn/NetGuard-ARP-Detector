@@ -1,0 +1,26 @@
+arp:
+  # Boolean. Disable to suppress ARP noise at the cost of all three ARP checks.
+  enabled: true
+  # IPv4 -> trusted MAC or list of MACs. Broad lists reduce failover noise but hide changes.
+  # Example: {"192.0.2.1": ["02:00:00:00:00:01", "02:00:00:00:00:02"]}
+  whitelist: {}
+  # Unsolicited replies per sender MAC in one second. Lower catches smaller bursts but may flag failovers.
+  burst_threshold: 10
+scan:
+  # Boolean. Disable to ignore both TCP and UDP fan-out, including legitimate discovery.
+  enabled: true
+  # Seconds. Longer windows catch slower changes but combine more unrelated connections.
+  window_seconds: 10
+  # Distinct destination ports per source, target and protocol. Lower also flags multi-service clients.
+  unique_ports_threshold: 15
+  # Distinct targets per source, port and protocol. Higher reduces fleet-management noise but misses small scans.
+  unique_hosts_threshold: 10
+dns:
+  # Boolean. Disable to silence DNS noise and lose all DNS indications.
+  enabled: true
+  # Bytes per label, exclusive trigger (>). Lower flags shorter names including benign CDNs.
+  max_label_length: 45
+  # Shannon bits per symbol, exclusive trigger (>). Higher reduces CDN noise but misses less random labels.
+  entropy_threshold: 3.8
+  # NXDOMAIN responses per source IP in 60 seconds. Raise for busy resolvers, risking missed small bursts.
+  nxdomain_threshold: 20
