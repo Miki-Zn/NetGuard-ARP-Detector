@@ -1,4 +1,4 @@
-# NetGuard-ARP-Detector · v1.0.0 · revision 2
+# NetGuard-ARP-Detector · v2.0.0 
 
 ## Overview & Problem Statement
 
