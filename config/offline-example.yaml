@@ -1,0 +1,7 @@
+# Documentation-only addresses and reserved names for --demo, not production defaults.
+scan:
+  trusted_sources: ["192.0.2.10", "2001:db8::10"]
+dns:
+  trusted_domains: ["example.test"]
+  cloud_domains: ["cloud.example.invalid"]
+  dnsbl_zones: ["bl.example.invalid"]

@@ -1,10 +1,10 @@
 """Transport fan-out across services and hosts."""
 
-from typing import Any
+from ipaddress import ip_address, ip_network
+from typing import TYPE_CHECKING, Any
 
-from scapy.layers.inet import IP, TCP, UDP
-from scapy.layers.inet6 import IPv6
-from scapy.packet import Packet
+if TYPE_CHECKING:
+    from scapy.packet import Packet
 
 from ..models import PacketContext, SecurityAlert, Severity
 from .base import BaseDetector, Window
@@ -19,11 +19,15 @@ class ScanDetector(BaseDetector):
     }
 
     def __init__(self, cfg: dict[str, Any]) -> None:
+        self.trusted = tuple(ip_network(value) for value in cfg.get("trusted_sources", ()))
         self.ports = Window(cfg["window_seconds"], cfg["unique_ports_threshold"])
         self.hosts = Window(cfg["window_seconds"], cfg["unique_hosts_threshold"])
         self.windows = (self.ports, self.hosts)
 
-    def process_packet(self, packet: Packet, ctx: PacketContext) -> list[SecurityAlert]:
+    def process_packet(self, packet: "Packet", ctx: PacketContext) -> list[SecurityAlert]:
+        from scapy.layers.inet import IP, TCP, UDP
+        from scapy.layers.inet6 import IPv6
+
         net = packet.getlayer(IP) or packet.getlayer(IPv6)
         if net is None:
             return []
@@ -36,7 +40,15 @@ class ScanDetector(BaseDetector):
             proto = "UDP"
         else:
             return []
-        src, dst, port = str(net.src), str(net.dst), int(transport.dport)
+        return self.observe(str(net.src), str(net.dst), proto, int(transport.dport), ctx)
+
+    def observe(
+        self, src: str, dst: str, proto: str, port: int, ctx: PacketContext
+    ) -> list[SecurityAlert]:
+        if self.trusted:
+            address = ip_address(src)
+            if any(address in network for network in self.trusted):
+                return []
         alerts = []
         if self.ports.hit((src, dst, proto), ctx.timestamp, port):
             alerts.append(

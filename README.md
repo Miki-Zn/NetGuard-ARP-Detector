@@ -4,7 +4,19 @@
 
 NetGuard is a passive command-line monitor for SOC triage. It reads a capture file or receives frames from one explicitly selected interface. It reports changes in ARP claims, transport fan-out, unusual DNS labels and bursts of negative DNS responses. Each observation is a lead to investigate. It does not establish intent or prove a compromise.
 
-Start with the included synthetic data generator. The file workflow needs no capture driver, elevated permissions, network access after dependency installation, or access to a production trace. The tool has no transmitter, active verification, remote reporting, background service or startup task.
+Start with the built-in synthetic event replay. It uses no sockets, capture files, capture driver or elevated permissions. The tool has no transmitter, active verification, remote reporting, background service or startup task.
+
+## Offline demonstration
+
+With Python 3.11+ and PyYAML already available, run from the project directory:
+
+```powershell
+py -3.13 -m netguard --demo --output demo.jsonl --siem urgent.jsonl --dashboard demo.html
+```
+
+This mode uses 67 synthetic DNS and transport observations only. It never imports Scapy and cannot be combined with a capture source. With defaults, expect 27 alerts including one HIGH. For a quieter comparison, add `--config config/offline-example.yaml` and choose new output names. The same observations then produce two alerts: one client-specific NXDOMAIN burst and one HIGH. No real equipment or provider is trusted by default.
+
+Open the HTML directly. It shows aggregate counts for this run, not the contents of previous logs. It needs no server, external assets or JavaScript. Use a new HTML filename each time. Both JSONL files append, so use separate local files for demos. The optional urgent stream is suitable for a local SIEM collector to read; NetGuard itself does not connect to a SIEM or messenger. Like the main log, this file can contain sensitive addresses. Do not mix synthetic and operational logs.
 
 ## Installation & Permissions
 
@@ -48,6 +60,9 @@ python -m netguard --interface eth0 --config config/default.yaml --output live.j
 
 | Flag | Behavior |
 | --- | --- |
+| --demo | Replay built-in synthetic events, no capture library. |
+| --siem PATH | Append and flush only HIGH and CRITICAL alerts to a separate local JSONL file. |
+| --dashboard PATH | Write a new standalone .html summary at the end of the run. |
 | --pcap PATH | Stream a local PCAP in file order using capture timestamps. |
 | --interface NAME | Receive visible frames until Ctrl+C. No promiscuous mode request. |
 | --config PATH | Override selected YAML fields. Omitted values retain their defaults. |
@@ -84,11 +99,15 @@ PCAP / explicit receive-only interface
 | NET-SCAN-002 | TCP/UDP | One source reaches one port on 10 distinct hosts in 10 s | MEDIUM |
 | NET-DNS-001 | DNS query | Any eligible label longer than 45 bytes | LOW |
 | NET-DNS-002 | DNS query | Any eligible label above 3.8 Shannon bits/symbol | MEDIUM |
-| NET-DNS-003 | DNS reply | 20 NXDOMAIN replies from one response source IP in 60 s | MEDIUM |
+| NET-DNS-003 | DNS reply | 20 NXDOMAIN replies per resolver and confirmed client in 60 s; separate resolver-only group for unmatched replies | MEDIUM |
+| NET-DNS-004 | DNS query | 12 distinct long, high-entropy first labels from one source under one suffix in 60 s | HIGH |
 
 - ARP learns Ethernet/IPv4 sender bindings from requests and replies, ignoring probes from 0.0.0.0. A trusted IP is checked on first sight. Allowed failovers do not suppress independent mismatch or burst alerts. A reply is considered solicited when a reverse IP pair was requested in the preceding three seconds. Missing requests can cause false positives.
 - Scan rules count initial TCP SYN without ACK/RST/FIN and observed UDP datagrams, separated by transport. Retransmissions refresh a target without adding to its distinct count. Busy DNS resolvers and management hosts can produce legitimate fan-out.
-- DNS evaluates A, AAAA, TXT and NULL questions. It measures each label independently and emits at most one alert per query per label rule. NXDOMAIN is grouped by replying resolver, so this metric alone cannot identify the originating client. Query names and payloads are omitted from alerts. IP and MAC addresses remain sensitive.
+- `scan.trusted_sources` accepts individual IPv4/IPv6 addresses and aligned CIDRs for approved inventory and monitoring systems. Only scan counters are bypassed. Prefer individual addresses.
+- DNS evaluates A, AAAA, TXT and NULL questions and normalizes case. `dns.trusted_domains` matches a domain and its subdomains on label boundaries. Use a specific CDN hostname or a privately controlled zone, not an entire shared provider. `dns.cloud_domains` accepts only direct 32/40-hex host IDs (A/AAAA). `dns.dnsbl_zones` recognizes reverse IPv4 or 32-hex names (A/TXT); expected negatives are excluded only for matched blocklist lookups. All lists default to empty.
+- These exceptions suppress individual label alerts only; sustained anomalous sequences still count for NET-DNS-004. The suffix is everything after the first label, not a registered-domain lookup. Repeated identical labels do not advance the count. The signal suggests investigation, not proof of data transfer.
+- NET-DNS-003 retains the resolver in `src_ip`. A `client_ip` is set only when a pending query matches the reversed addresses/ports, transport, transaction ID and questions within 10 seconds. A match is consumed on any response. Only the directly observed requester is identifiable, which may be a forwarder. Unmatched replies never receive a guessed client. At most 65,536 pending keyed fingerprints are retained; query names and payloads are not logged. IP and MAC addresses remain sensitive.
 - Sliding windows use capture time in (now - window, now]. They emit on an upward crossing and rearm below the threshold. Ordered traces give the best results. The window clock never retreats. Late events inside a window are processed at its current clock. Older events are ignored by that window.
 - Each window expires old entries as packets arrive and caps active observations at 131,072. Evictions indicate potential undercounting. ARP bindings and pending requests each retain at most 65,536 keys. Live visibility depends on the interface and mirror configuration.
 - The parser skips detected malformed frames and counts them. A broken container or truncated record can prevent recovery of subsequent data. The tool does not reconstruct fragmented traffic, reassemble TCP streams, decrypt DNS, or correlate across sensors. Monitor output size and manage log rotation externally.
@@ -111,6 +130,7 @@ NET-ARP-003: 1
 NET-DNS-001: 1
 NET-DNS-002: 1
 NET-DNS-003: 1
+NET-DNS-004: 0
 NET-SCAN-001: 1
 NET-SCAN-002: 1
 ```
@@ -118,6 +138,8 @@ NET-SCAN-002: 1
 Severity values are LOW, MEDIUM, HIGH and CRITICAL. No default rule asserts CRITICAL from a heuristic alone. UTC timestamps reflect packet time. For file input only the basename is logged.
 
 ## Testing
+
+Event-only tests without Scapy: `python -m pytest -q tests/test_offline_rules.py tests/test_offline_reports.py`. The demo integration test blocks socket calls and Scapy imports. The full packet suite below also requires Scapy.
 
 ```sh
 python -m pytest -q

@@ -7,6 +7,9 @@ arp:
   # Unsolicited replies per sender MAC in one second. Lower catches smaller bursts but may flag failovers.
   burst_threshold: 10
 scan:
+  # Approved inventory/monitoring sources, IPv4/IPv6 addresses or strict CIDRs.
+  # Example: ["192.0.2.10", "2001:db8::10"]. Only affects NET-SCAN rules.
+  trusted_sources: []
   # Boolean. Disable to ignore both TCP and UDP fan-out, including legitimate discovery.
   enabled: true
   # Seconds. Longer windows catch slower changes but combine more unrelated connections.
@@ -16,11 +19,20 @@ scan:
   # Distinct targets per source, port and protocol. Higher reduces fleet-management noise but misses small scans.
   unique_hosts_threshold: 10
 dns:
+  # Exact names and descendants, e.g. ["assets.example.test"]. No wildcards.
+  # Only suppresses individual label warnings, not sustained bursts.
+  trusted_domains: []
+  # Only 32/40-hex host IDs directly under these zones (A/AAAA).
+  cloud_domains: []
+  # Only reverse IPv4 or 32-hex lookups under these DNS blocklists (A/TXT).
+  dnsbl_zones: []
+  # Distinct long AND high-entropy first labels per source and suffix in 60 s.
+  tunnel_threshold: 12
   # Boolean. Disable to silence DNS noise and lose all DNS indications.
   enabled: true
   # Bytes per label, exclusive trigger (>). Lower flags shorter names including benign CDNs.
   max_label_length: 45
   # Shannon bits per symbol, exclusive trigger (>). Higher reduces CDN noise but misses less random labels.
   entropy_threshold: 3.8
-  # NXDOMAIN responses per source IP in 60 seconds. Raise for busy resolvers, risking missed small bursts.
+  # Per confirmed client and resolver in 60 s. Unmatched replies count separately per resolver.
   nxdomain_threshold: 20

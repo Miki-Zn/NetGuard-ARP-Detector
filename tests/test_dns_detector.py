@@ -14,6 +14,16 @@ def test_entropy() -> None:
     assert shannon_entropy(bytes(range(16))) == 4
 
 
+def test_packet_roundtrip_client() -> None:
+    detector = DnsDetector({**load_config()["dns"], "nxdomain_threshold": 1})
+    q = DNSQR(qname="missing.example.test")
+    request = IP(src=A, dst=B) / UDP(sport=54000, dport=53) / DNS(id=7, qd=q)
+    reply = IP(src=B, dst=A) / UDP(sport=53, dport=54000) / DNS(id=7, qr=1, rcode=3, qd=q)
+    assert not detector.process_packet(IP(bytes(request)), PacketContext(1, "test"))
+    (event,) = detector.process_packet(IP(bytes(reply)), PacketContext(2, "test"))
+    assert event.client_ip == A and event.src_ip == B
+
+
 @pytest.mark.parametrize("kind", [1, 28, 16, 10, 15])
 def test_query_types_and_limits(kind: int) -> None:
     d = DnsDetector(load_config()["dns"])

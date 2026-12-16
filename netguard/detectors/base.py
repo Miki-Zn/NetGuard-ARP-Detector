@@ -3,9 +3,10 @@
 from abc import ABC, abstractmethod
 from collections import Counter, OrderedDict
 from collections.abc import Hashable
-from typing import TypedDict, Unpack
+from typing import TYPE_CHECKING, TypedDict, Unpack
 
-from scapy.packet import Packet
+if TYPE_CHECKING:
+    from scapy.packet import Packet
 
 from ..models import PacketContext, SecurityAlert, Severity
 
@@ -64,6 +65,7 @@ class Details(TypedDict, total=False):
     protocol: str
     count: int
     metric: float
+    client_ip: str | None
 
 
 class BaseDetector(ABC):
@@ -83,5 +85,5 @@ class BaseDetector(ABC):
         )
 
     @abstractmethod
-    def process_packet(self, packet: Packet, ctx: PacketContext) -> list[SecurityAlert]:
+    def process_packet(self, packet: "Packet", ctx: PacketContext) -> list[SecurityAlert]:
         """Return alerts for a single observed packet."""

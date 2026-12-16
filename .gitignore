@@ -12,3 +12,4 @@ dist/
 *.log
 *.zip
 *.pdf
+.DS_Store

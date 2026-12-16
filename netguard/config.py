@@ -2,7 +2,7 @@
 
 import math
 import re
-from ipaddress import IPv4Address
+from ipaddress import IPv4Address, ip_network
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +45,32 @@ def _trusted(value: object) -> dict[str, tuple[str, ...]]:
     return trusted
 
 
+def _allowlist(key: str, values: object) -> tuple[str, ...]:
+    if not isinstance(values, list) or not all(isinstance(s, str) for s in values):
+        raise ValueError(f"{key} must be a list of strings")
+    result = set()
+    for item in values:
+        if key == "trusted_sources":
+            network = ip_network(item, strict=True)
+            if not network.prefixlen or "%" in item:
+                raise ValueError("Expected a specific source address or subnet")
+            result.add(str(network))
+        else:
+            name = item.removesuffix(".").lower()
+            if (
+                not item.isascii()
+                or len(name) > 253
+                or "." not in name
+                or not all(
+                    re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                    for label in name.split(".")
+                )
+            ):
+                raise ValueError(f"Expected a domain without wildcards in {key}")
+            result.add(name)
+    return tuple(sorted(result))
+
+
 def load_config(path: Path | None = None) -> Config:
     """Load defaults and merge only explicitly supplied fields."""
     cfg = _read(DEFAULT if DEFAULT.exists() else SOURCE)
@@ -57,6 +83,11 @@ def load_config(path: Path | None = None) -> Config:
         for key, value in entries.items():
             if key == "whitelist":
                 continue
+            if key in ("trusted_sources", "trusted_domains", "cloud_domains", "dnsbl_zones"):
+                entries[key] = _allowlist(key, value)
+                continue
+            if key == "tunnel_threshold" and type(value) is int and value < 2:
+                raise ValueError("A tunnel alert requires at least two distinct observations")
             if key == "enabled":
                 ok = type(value) is bool
             elif key in ("window_seconds", "entropy_threshold"):

@@ -6,7 +6,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import TextIO
 
-from .models import SecurityAlert
+from .models import SecurityAlert, Severity
 
 
 @dataclass
@@ -15,13 +15,15 @@ class Reporter:
     counts: Counter[str] = field(default_factory=Counter)
     processed: int = 0
     errors: int = 0
+    siem: TextIO | None = None
+    levels: Counter[Severity] = field(default_factory=Counter)
 
     def send(self, alert: SecurityAlert) -> None:
-        print(
-            json.dumps(alert.as_dict(), ensure_ascii=True, allow_nan=False),
-            file=self.stream,
-            flush=True,
-        )
+        line = json.dumps(alert.as_dict(), ensure_ascii=True, allow_nan=False)
+        print(line, file=self.stream, flush=True)
+        if self.siem is not None and alert.severity in (Severity.HIGH, Severity.CRITICAL):
+            print(line, file=self.siem, flush=True)
+        self.levels[alert.severity] += 1
         self.counts[alert.rule_id] += 1
         print(f"{alert.timestamp} [{alert.severity}] {alert.rule_id} {alert.summary}", flush=True)
 

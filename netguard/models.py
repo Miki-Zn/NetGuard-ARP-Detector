@@ -41,6 +41,7 @@ class SecurityAlert:
     dst_port: int | None = None
     count: int | None = None
     metric: float | None = None
+    client_ip: str | None = None
 
     def as_dict(self) -> dict[str, object]:
         return {key: value for key, value in asdict(self).items() if value is not None}
