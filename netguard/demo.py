@@ -32,3 +32,31 @@ def simulate(active: list[BaseDetector], report: Reporter) -> None:
                 query = DnsMessage(client, resolver, "UDP", 52000, 53, i, ((name.encode(), 16, 1),))
                 for alert in detector.observe(query, context()):
                     report.send(alert)
+
+
+def simulate_incidents(active: list[BaseDetector], report: Reporter) -> None:
+    """Fixed observations, independent of policy. Do not construct packets."""
+    from .detectors.context import BindingDetector, DhcpDetector, EchoDetector
+
+    def context() -> PacketContext:
+        report.processed += 1
+        return PacketContext(1797242400 + report.processed / 20, "synthetic-incidents")
+
+    for detector in active:
+        if isinstance(detector, DhcpDetector):
+            for src, kind, servers in [
+                ("192.0.2.1", 2, ["192.0.2.1"]),
+                ("192.0.2.2", 5, ["192.0.2.2"]),
+                ("192.0.2.2", 5, ["192.0.2.2"]),
+                ("192.0.2.1", 6, []),
+            ]:
+                for alert in detector.observe(src, kind, servers, context()):
+                    report.send(alert)
+        elif isinstance(detector, EchoDetector):
+            for _ in range(45):
+                for alert in detector.observe("192.0.2.10", "192.0.2.20", context()):
+                    report.send(alert)
+        elif isinstance(detector, BindingDetector):
+            for mac in ["02:00:00:00:00:20", "02:00:00:00:00:21"]:
+                for alert in detector.observe("192.0.2.20", mac, context()):
+                    report.send(alert)

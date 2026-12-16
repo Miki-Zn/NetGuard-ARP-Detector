@@ -1,6 +1,7 @@
 """Report integration with no network or Scapy dependency."""
 
 import json
+import re
 import subprocess
 import sys
 from io import StringIO
@@ -52,7 +53,7 @@ assert not blocked and "netguard.capture" not in sys.modules
     assert records[-1] == json.loads(important.read_text())
     assert records[-1]["severity"] == "HIGH" and records[-1]["rule_id"] == "NET-DNS-004"
     html = view.read_text(encoding="utf-8")
-    assert "Синтетический пример" in html and "NET-DNS-004" in html
+    assert "Synthetic demo" in html and "NET-DNS-004" in html
     assert "default-src 'none'" in html and "<script" not in html
     assert "192.0.2." not in html and "example.test" not in html and "https:" not in html
 
@@ -69,7 +70,7 @@ def test_offline_example(tmp_path: Path) -> None:
 def test_only_high_and_critical() -> None:
     full, high = StringIO(), StringIO()
     r = Reporter(full, siem=high)
-    assert "Нет активных правил" in render_dashboard(r)
+    assert "No rules triggered" in render_dashboard(r)
     for level in Severity:
         r.send(SecurityAlert("event", "<script>", "test", level, "192.0.2.3", "demo", "private"))
     assert [json.loads(line)["severity"] for line in high.getvalue().splitlines()] == [
@@ -98,3 +99,14 @@ def test_demo_has_no_other_source(source: str) -> None:
     with pytest.raises(SystemExit) as exc:
         main(["--demo", source, "mock"])
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize(
+    "synthetic, title", [(True, "Synthetic demo"), (False, "Analysis summary")]
+)
+def test_english_only_dashboard(synthetic: bool, title: str) -> None:
+    html = render_dashboard(Reporter(StringIO()), synthetic=synthetic)
+    assert '<html lang="en">' in html and f"<h1>{title}</h1>" in html
+    assert "Alerts by severity" in html and "Alerts by rule" in html
+    assert "No alerts were recorded during this run." in html
+    assert not re.search(r"[\u0400-\u04ff]|<select\b|hreflang=|language switch", html, re.I)

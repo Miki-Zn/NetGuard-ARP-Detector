@@ -1,28 +1,53 @@
-"""Append-only event log and operator counters."""
+"""Local event log and operator counters."""
 
 import json
 import sys
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import TextIO
+from uuid import uuid4
 
+from .incidents import Incidents
 from .models import SecurityAlert, Severity
+from .rotation import RotatingLog
 
 
 @dataclass
 class Reporter:
-    stream: TextIO
+    stream: TextIO | RotatingLog
     counts: Counter[str] = field(default_factory=Counter)
     processed: int = 0
     errors: int = 0
-    siem: TextIO | None = None
+    siem: TextIO | RotatingLog | None = None
     levels: Counter[Severity] = field(default_factory=Counter)
 
+    profile: str = "default"
+    devices: dict[str, dict[str, str]] = field(default_factory=dict)
+    incidents: Incidents = field(default_factory=Incidents)
+    run_id: str = field(default_factory=lambda: uuid4().hex)
+
     def send(self, alert: SecurityAlert) -> None:
-        line = json.dumps(alert.as_dict(), ensure_ascii=True, allow_nan=False)
-        print(line, file=self.stream, flush=True)
+        values = alert.as_dict()
+        values.update(profile=self.profile, run_id=self.run_id)
+        role, binding = alert.expected_role, alert.binding
+        if entry := self.devices.get(alert.src_ip):
+            role = entry["role"]
+            binding = "ip_only"
+            if alert.observed_mac:
+                binding = "match" if entry["mac"] == alert.observed_mac.lower() else "conflict"
+            values.update(expected_role=role, binding=binding)
+        target = self.devices.get(alert.dst_ip or "", {}).get("role")
+        if target:
+            values.update(destination_role_hint=target)
+        number = self.incidents.add(alert, role, target, binding)
+        if number is not None:
+            values["incident_id"] = number
+        line = json.dumps(values, ensure_ascii=True, allow_nan=False) + "\n"
+        self.stream.write(line)
+        self.stream.flush()
         if self.siem is not None and alert.severity in (Severity.HIGH, Severity.CRITICAL):
-            print(line, file=self.siem, flush=True)
+            self.siem.write(line)
+            self.siem.flush()
         self.levels[alert.severity] += 1
         self.counts[alert.rule_id] += 1
         print(f"{alert.timestamp} [{alert.severity}] {alert.rule_id} {alert.summary}", flush=True)

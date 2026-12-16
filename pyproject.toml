@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "netguard-arp-detector"
 version = "1.0.0"
-description = "Passive ARP, TCP/UDP and DNS anomaly monitoring"
+description = "Passive network anomaly monitoring and offline incident review"
 requires-python = ">=3.11"
 readme = "README.md"
 dependencies = ["scapy==2.8.0", "PyYAML>=6.0.2,<7"]
@@ -17,7 +17,7 @@ netguard = "netguard.cli:main"
 packages = ["netguard", "netguard.detectors", "netguard.defaults"]
 package-dir = {"netguard.defaults" = "config"}
 [tool.setuptools.package-data]
-"netguard.defaults" = ["default.yaml"]
+"netguard.defaults" = ["default.yaml", "office.yaml", "guest.yaml"]
 
 [tool.ruff]
 target-version = "py311"

@@ -1,0 +1,4 @@
+# No device inventory by default in a segment with transient leases.
+inventory: {enabled: false}
+icmp: {threshold: 60, window_seconds: 5}
+logging: {max_bytes: 2097152, backups: 3}

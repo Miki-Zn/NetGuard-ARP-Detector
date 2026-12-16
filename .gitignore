@@ -13,3 +13,7 @@ dist/
 *.zip
 *.pdf
 .DS_Store
+
+*.jsonl
+*.html
+build/

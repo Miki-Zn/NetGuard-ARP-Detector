@@ -13,6 +13,14 @@ DEFAULT = Path(__file__).parent / "defaults" / "default.yaml"
 SOURCE = Path(__file__).parent.parent / "config" / "default.yaml"
 
 
+class _UniqueLoader(yaml.SafeLoader):
+    def construct_mapping(self, node: yaml.nodes.MappingNode, deep: bool = False) -> dict[str, Any]:
+        mapping = super().construct_mapping(node, deep=deep)
+        if len(mapping) != len(node.value):
+            raise ValueError("Duplicate YAML keys are unsupported")
+        return mapping
+
+
 def _read(path: Path) -> dict[str, Any]:
     with path.open("rb") as stream:
         raw = stream.read(262145)
@@ -21,7 +29,7 @@ def _read(path: Path) -> dict[str, Any]:
     try:
         if any(isinstance(t, yaml.tokens.AliasToken) for t in yaml.scan(raw)):
             raise ValueError("YAML aliases are unsupported")
-        data = yaml.safe_load(raw)
+        data = yaml.load(raw, Loader=_UniqueLoader)
     except (yaml.YAMLError, RecursionError, UnicodeError) as exc:
         raise ValueError("Invalid YAML configuration") from exc
     if not isinstance(data, dict):
@@ -71,16 +79,64 @@ def _allowlist(key: str, values: object) -> tuple[str, ...]:
     return tuple(sorted(result))
 
 
-def load_config(path: Path | None = None) -> Config:
+PROFILES = ("default", "office", "guest")
+ROLES = ("printer", "server", "laptop", "workstation", "router", "sensor")
+
+
+def _devices(value: object) -> dict[str, dict[str, str]]:
+    if not isinstance(value, dict):
+        raise ValueError("inventory.devices must be a mapping")
+    devices = {}
+    for address, record in value.items():
+        key = str(IPv4Address(str(address)))
+        if not isinstance(record, dict) or set(record) != {"mac", "role"}:
+            raise ValueError("A device requires only mac and role")
+        if record["role"] not in ROLES or not isinstance(record["mac"], str):
+            raise ValueError("Invalid device role or MAC")
+        mac = _trusted({key: record["mac"]})[key][0]
+        if mac == "00:00:00:00:00:00" or int(mac[:2], 16) & 1:
+            raise ValueError("Expected a unicast device MAC")
+        devices[key] = {"role": record["role"], "mac": mac}
+    return devices
+
+
+def load_config(path: Path | None = None, profile: str = "default") -> Config:
     """Load defaults and merge only explicitly supplied fields."""
     cfg = _read(DEFAULT if DEFAULT.exists() else SOURCE)
-    for group, values in (_read(path) if path else {}).items():
-        if group not in cfg or not isinstance(values, dict) or values.keys() - cfg[group].keys():
-            raise ValueError(f"Unknown or invalid configuration section/field in {group!r}")
-        cfg[group].update(values)
+    if profile not in PROFILES:
+        raise ValueError("Unknown segment profile")
+    layers = []
+    if profile != "default":
+        layers.append((DEFAULT if DEFAULT.exists() else SOURCE).with_name(profile + ".yaml"))
+    if path:
+        layers.append(path)
+    for layer in layers:
+        for group, values in _read(layer).items():
+            if (
+                group not in cfg
+                or not isinstance(values, dict)
+                or values.keys() - cfg[group].keys()
+            ):
+                raise ValueError(f"Unknown or invalid configuration section/field in {group!r}")
+            cfg[group].update(values)
     cfg["arp"]["whitelist"] = _trusted(cfg["arp"]["whitelist"])
     for group, entries in cfg.items():
         for key, value in entries.items():
+            if key == "devices":
+                entries[key] = _devices(value)
+                continue
+            if key == "trusted_servers":
+                if not isinstance(value, list):
+                    raise ValueError("Expected a list of DHCP server IPv4 addresses")
+                entries[key] = frozenset(str(IPv4Address(str(ip))) for ip in value)
+                continue
+            if key in ("max_bytes", "backups", "threshold"):
+                lo, hi = {"max_bytes": (1024, 2**30), "backups": (1, 50), "threshold": (2, 65536)}[
+                    key
+                ]
+                if type(value) is not int or not lo <= value <= hi:
+                    raise ValueError(f"Invalid value for {group}.{key}")
+                continue
             if key == "whitelist":
                 continue
             if key in ("trusted_sources", "trusted_domains", "cloud_domains", "dnsbl_zones"):

@@ -36,3 +36,20 @@ dns:
   entropy_threshold: 3.8
   # Per confirmed client and resolver in 60 s. Unmatched replies count separately per resolver.
   nxdomain_threshold: 20
+
+# Limits apply independently to the main and urgent JSONL streams.
+logging:
+  max_bytes: 10485760
+  backups: 5
+dhcp:
+  enabled: true
+  # Only IPv4 server identifiers. Empty does not label every server untrusted.
+  trusted_servers: []
+icmp:
+  enabled: true
+  window_seconds: 5
+  threshold: 40
+inventory:
+  enabled: true
+  # Static IPv4 -> {mac: "...", role: "printer"}. No automatic discovery.
+  devices: {}

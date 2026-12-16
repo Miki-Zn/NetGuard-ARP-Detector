@@ -43,5 +43,12 @@ class SecurityAlert:
     metric: float | None = None
     client_ip: str | None = None
 
+    window_seconds: float | None = None
+    threshold: int | None = None
+    server_id: str | None = None
+    message_type: str | None = None
+    expected_role: str | None = None
+    binding: str | None = None
+
     def as_dict(self) -> dict[str, object]:
         return {key: value for key, value in asdict(self).items() if value is not None}

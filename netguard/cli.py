@@ -10,13 +10,15 @@ from pathlib import Path
 from time import perf_counter
 
 from . import __version__
-from .config import Config, load_config
+from .config import PROFILES, Config, load_config
 from .dashboard import render_dashboard
 from .detectors.base import BaseDetector
+from .detectors.context import BindingDetector, DhcpDetector, EchoDetector
 from .detectors.dns import DnsDetector
 from .detectors.scan import ScanDetector
 from .models import PacketContext
 from .outputs import Reporter
+from .rotation import RotatingLog, archive, check_archive, check_regular
 
 
 def arguments(argv: Sequence[str] | None) -> argparse.Namespace:
@@ -26,15 +28,27 @@ def arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     group.add_argument(
         "--demo", action="store_true", help="Synthetic DNS and scan events only, no capture driver"
     )
+    group.add_argument(
+        "--demo-incidents",
+        action="store_true",
+        help="Synthetic DHCP, echo and inventory events, no capture driver",
+    )
+    parser.add_argument(
+        "--profile",
+        choices=PROFILES,
+        default="default",
+        help="Segment policy before YAML overrides",
+    )
     group.add_argument("--pcap", type=Path, help="Read a local capture file")
     group.add_argument("--interface", help="Listen on an explicitly named interface until Ctrl+C")
     parser.add_argument("--config", type=Path, help="Partial YAML overrides")
     parser.add_argument("--siem", type=Path, help="Append HIGH/CRITICAL to a local JSONL file")
     parser.add_argument("--dashboard", type=Path, help="Create a new offline HTML summary")
-    parser.add_argument(
-        "--output", type=Path, default=Path("alerts.jsonl"), help="Append JSONL here"
-    )
-    return parser.parse_args(argv)
+    parser.add_argument("--output", type=Path, default=None, help="Append JSONL here")
+    args = parser.parse_args(argv)
+    if args.output is None:
+        args.output = Path("synthetic-incidents.jsonl" if args.demo_incidents else "alerts.jsonl")
+    return args
 
 
 def detectors(cfg: Config, demo: bool = False) -> list[BaseDetector]:
@@ -43,7 +57,13 @@ def detectors(cfg: Config, demo: bool = False) -> list[BaseDetector]:
         from .detectors.arp import ArpDetector
 
         classes["arp"] = ArpDetector
-    classes.update(scan=ScanDetector, dns=DnsDetector)
+    classes.update(
+        scan=ScanDetector,
+        dns=DnsDetector,
+        dhcp=DhcpDetector,
+        icmp=EchoDetector,
+        inventory=BindingDetector,
+    )
     return [cls(cfg[key]) for key, cls in classes.items() if cfg[key]["enabled"]]
 
 
@@ -66,20 +86,41 @@ def run(args: argparse.Namespace) -> int:
         paths.append(path)
     if args.dashboard and (args.dashboard.exists() or args.dashboard.suffix.lower() != ".html"):
         raise ValueError("Choose a new .html file for the dashboard")
-    if not args.demo and find_spec("scapy") is None:
+    for destination in (args.output, args.siem):
+        if destination is None:
+            continue
+        check_regular(destination)
+        check_archive(destination)
+        reserved = archive(destination).resolve()
+        if any(f.resolve().is_relative_to(reserved) for f in paths):
+            raise ValueError("Inputs and outputs cannot use rotation directories")
+    demo = args.demo or args.demo_incidents
+    if not demo and find_spec("scapy") is None:
         raise RuntimeError("Scapy is missing. Use --demo for synthetic events.")
-    active = detectors(load_config(args.config), args.demo)
+    cfg = load_config(args.config, args.profile)
+    active = detectors(cfg, demo)
     started = perf_counter()
     with ExitStack() as stack:
-        out = stack.enter_context(args.output.open("a", encoding="utf-8", newline="\n"))
+        out = stack.enter_context(closing(RotatingLog(args.output, **cfg["logging"])))
         siem = (
-            stack.enter_context(args.siem.open("a", encoding="utf-8", newline="\n"))
+            stack.enter_context(closing(RotatingLog(args.siem, **cfg["logging"])))
             if args.siem
             else None
         )
-        report = Reporter(out, Counter({rule: 0 for d in active for rule in d.rules}), siem=siem)
+        devices = cfg["inventory"]["devices"] if cfg["inventory"]["enabled"] else {}
+        report = Reporter(
+            out,
+            Counter({rule: 0 for d in active for rule in d.rules}),
+            siem=siem,
+            devices=devices,
+            profile=args.profile,
+        )
         try:
-            if args.demo:
+            if args.demo_incidents:
+                from .demo import simulate_incidents
+
+                simulate_incidents(active, report)
+            elif args.demo:
                 from .demo import simulate
 
                 simulate(active, report)
@@ -93,7 +134,7 @@ def run(args: argparse.Namespace) -> int:
             )
         if args.dashboard:
             with args.dashboard.open("x", encoding="utf-8") as dashboard:
-                dashboard.write(render_dashboard(report, synthetic=args.demo))
+                dashboard.write(render_dashboard(report, synthetic=demo))
     return 0
 
 

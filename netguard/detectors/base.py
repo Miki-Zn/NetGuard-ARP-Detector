@@ -66,6 +66,12 @@ class Details(TypedDict, total=False):
     count: int
     metric: float
     client_ip: str | None
+    window_seconds: float
+    threshold: int
+    server_id: str | None
+    message_type: str
+    expected_role: str
+    binding: str
 
 
 class BaseDetector(ABC):

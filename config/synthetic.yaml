@@ -1,0 +1,9 @@
+# Documentation-only fixture. Use with --demo-incidents only.
+dhcp:
+  trusted_servers: ["192.0.2.1"]
+icmp: {window_seconds: 3, threshold: 6}
+inventory:
+  devices:
+    "192.0.2.1": {role: server, mac: "02:00:00:00:00:01"}
+    "192.0.2.10": {role: laptop, mac: "02:00:00:00:00:10"}
+    "192.0.2.20": {role: printer, mac: "02:00:00:00:00:20"}

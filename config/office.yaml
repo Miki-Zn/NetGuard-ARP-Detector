@@ -1,0 +1,3 @@
+# Policy only. Supply server IDs and device bindings in a separate local config.
+icmp: {threshold: 24, window_seconds: 5}
+logging: {max_bytes: 8388608, backups: 6}

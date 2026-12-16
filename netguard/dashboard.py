@@ -6,16 +6,75 @@ from .models import Severity
 from .outputs import Reporter
 
 RULES = {
-    "NET-ARP-001": "Смена MAC-адреса",
-    "NET-ARP-002": "Всплеск ответов ARP",
-    "NET-ARP-003": "Несовпадение MAC",
-    "NET-SCAN-001": "Много портов",
-    "NET-SCAN-002": "Много узлов",
-    "NET-DNS-001": "Длинная метка",
-    "NET-DNS-002": "Высокая энтропия",
-    "NET-DNS-003": "Всплеск NXDOMAIN",
-    "NET-DNS-004": "Возможный DNS-туннель",
+    "NET-DHCP-001": "Unlisted DHCP server",
+    "NET-DHCP-002": "Ambiguous DHCP reply",
+    "NET-ICMP-001": "ICMP echo request burst",
+    "NET-ASSET-001": "Device inventory mismatch",
+    "NET-ARP-001": "MAC address change",
+    "NET-ARP-002": "ARP reply burst",
+    "NET-ARP-003": "MAC address mismatch",
+    "NET-SCAN-001": "Multiple destination ports",
+    "NET-SCAN-002": "Multiple destination hosts",
+    "NET-DNS-001": "Long DNS label",
+    "NET-DNS-002": "High DNS label entropy",
+    "NET-DNS-003": "NXDOMAIN burst",
+    "NET-DNS-004": "Possible DNS tunnel",
 }
+
+
+ROLES = {
+    "printer": "printer",
+    "laptop": "laptop",
+    "server": "server",
+    "workstation": "workstation",
+    "router": "router",
+    "sensor": "sensor",
+}
+BINDINGS = {
+    "match": "IP and MAC addresses match",
+    "conflict": "MAC address differs",
+    "ip_only": "IP address only",
+}
+TIPS = {
+    "NET-DHCP-001": "Check the server identifier against the list for this segment. The relay address may differ.",
+    "NET-DHCP-002": "Check that the record is complete and contains exactly one valid server identifier.",
+    "NET-ICMP-001": "Compare the timing with scheduled health checks and typical traffic levels.",
+    "NET-ASSET-001": "Check for hardware changes or address reassignment. The role describes the expected device.",
+}
+
+
+def incident_cards(report: Reporter) -> str:
+    cards = []
+    groups = sorted(
+        report.incidents.items.values(),
+        key=lambda g: (-list(Severity).index(Severity(g.severity)), g.number),
+    )
+    for group in groups:
+        parts = []
+        if group.role in ROLES:
+            parts.append(
+                f"Expected device · {ROLES[group.role]} · {BINDINGS.get(group.binding or '', 'role from inventory')}"
+            )
+        if group.target_role in ROLES:
+            parts.append("Target inferred from IP · " + ROLES[group.target_role])
+        if group.message_type:
+            parts.append("DHCP reply · " + group.message_type)
+        if group.threshold:
+            parts.append(f"Threshold · {group.threshold} requests in {group.seconds:g} s")
+        first = group.first.replace("T", " ").removesuffix("Z")
+        last = group.last.replace("T", " ").removesuffix("Z")
+        time = first if last == first else first + " — " + last
+        rid = group.rule
+        notes = escape(" · ".join(parts))
+        tip = TIPS.get(
+            rid, "Use the group ID and event time to find the matching entries in the local log."
+        )
+        cards.append(f"""<article class="incident"><div class="line"><span class="badge {escape(group.severity)}">{escape(group.severity)}</span>
+        <span>#{group.number:03d} · {escape(rid)}</span><b>× {group.hits}</b></div>
+        <h3>{escape(RULES.get(rid, "Observation"))}</h3>
+        <time>{escape(time)} UTC</time><div class="notes">{notes}</div>
+        <p>{escape(tip)}</p></article>""")
+    return "".join(cards) or "<p>No alerts were recorded during this run.</p>"
 
 
 def render_dashboard(report: Reporter, *, synthetic: bool = False) -> str:
@@ -35,9 +94,16 @@ def render_dashboard(report: Reporter, *, synthetic: bool = False) -> str:
         bar(f"{rule} · {RULES.get(rule, rule)}", count)
         for rule, count in sorted(report.counts.items(), key=lambda item: (-item[1], item[0]))
     )
-    title = "Синтетический пример" if synthetic else "Итоги анализа"
+    title = "Synthetic demo" if synthetic else "Analysis summary"
+    overflow = report.incidents.overflow
+    more = (
+        f"<p>Alerts outside the groups shown above · {overflow}. See the local JSONL log.</p>"
+        if overflow
+        else ""
+    )
+    rotated = sum(getattr(log, "rotations", 0) for log in (report.stream, report.siem))
     return f"""<!doctype html>
-<html lang="ru"><head><meta charset="utf-8">
+<html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>NetGuard · {title}</title>
@@ -56,13 +122,26 @@ article:last-child strong{{color:#ffa375}}h2{{margin:0 0 18px;font-size:19px}}
 .track .HIGH{{background:#ffa375}}.track .MEDIUM{{background:#e2c565}}.track .LOW{{background:#76adff}}
 @media(max-width:720px){{.stats{{grid-template-columns:1fr 1fr}}.charts{{grid-template-columns:1fr}}
 section,article{{padding:14px}}article{{font-size:14px}}}}
+.line{{display:flex;align-items:center;gap:10px;font-size:13px;flex-wrap:wrap}}
+.line b{{margin-left:auto;color:white}}.badge{{font-weight:700;color:#9ebde1}}
+.badge.HIGH,.badge.CRITICAL{{color:#ffac78}}.badge.MEDIUM{{color:#eed26b}}
+.incidents{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,390px),1fr));gap:14px}}
+.incident{{overflow-wrap:anywhere}}.incident h3{{color:white;margin:14px 0 4px;font-size:20px}}
+.incident p{{margin:12px 0 0;padding-top:12px;border-top:1px solid #293d51}}
+time,.meta{{font-size:13px;color:#a6bace;overflow-wrap:anywhere}}
+.notes{{color:#70e1cc;margin-top:12px}}.meta{{margin-bottom:20px}}h2.review{{margin-top:30px}}
 </style></head><body><main><header>NETGUARD / OFFLINE</header><h1>{title}</h1>
-<div class="stats"><article>Обработано<strong>{report.processed}</strong></article>
-<article>Ошибки чтения<strong>{report.errors}</strong></article>
-<article>Сигналы<strong>{total}</strong></article>
+<div class="meta">Profile · {escape(report.profile)} · Log rotations · {rotated} · Run ID · {escape(report.run_id)}</div>
+<div class="stats"><article>Processed<strong>{report.processed}</strong></article>
+<article>Read errors<strong>{report.errors}</strong></article>
+<article>Alerts<strong>{total}</strong></article>
 <article>HIGH + CRITICAL<strong>{urgent}</strong></article></div>
-<div class="charts"><section><h2>По важности</h2>{levels}</section>
-<section><h2>По правилам</h2>{rules or "Нет активных правил"}</section></div>
-<p>Длина полосы — доля от всех сигналов за один запуск. Одно событие может вызвать
-несколько сигналов. Высокая важность требует проверки, но не доказывает инцидент.</p>
+<div class="charts"><section><h2>Alerts by severity</h2>{levels}</section>
+<section><h2>Alerts by rule</h2>{rules or "No rules triggered"}</section></div>
+<p>Each bar shows a share of all alerts in this run. One event can trigger several alerts.
+Review high-severity alerts before drawing conclusions.</p>
+<h2 class="review">Alert groups · {len(report.incidents.items)}</h2>
+<p>Times are in UTC. Each group number matches the incident_id in the log for this run.
+Verify roles inferred from IP addresses. This report omits addresses and packet contents.</p>
+<div class="incidents">{incident_cards(report)}</div>{more}
 </main></body></html>"""
